@@ -135,3 +135,45 @@ test('/kpis incluye el perfil de riesgo', async () => {
   assert.equal(total, 2);
   assert.deepEqual(k.perfil.alertas_por_tipo.map((t) => t.tipo).sort(), ['clasificador', 'red_circular']);
 });
+
+test('historial de alertas: registra solo los cambios reales', async () => {
+  db.collection('alertas').docs.push({ id_alerta: 'ALR-H', rfc: R1, tipo: 'anomalia', puntaje: 50, estatus: 'nueva', comentarios: [], descripcion: 'h', fecha_creacion: new Date() });
+  const a = (await j('/alertas/ALR-H', { method: 'PATCH', token: ana, body: { estatus: 'escalada', analista_asignado: 'ana' } })).body;
+  assert.equal(a.historial.length, 1);
+  assert.deepEqual(a.historial[0].cambios, { estatus: { de: 'nueva', a: 'escalada' }, analista_asignado: { de: null, a: 'ana' } });
+  assert.equal(a.historial[0].usuario, 'ana');
+  const b = (await j('/alertas/ALR-H', { method: 'PATCH', token: ana, body: { estatus: 'escalada', comentario: 'sin cambio de estatus' } })).body;
+  assert.equal(b.historial.length, 1); // mismo estatus: no agrega entrada
+  db.collection('alertas').docs.pop();
+  assert.equal((await j('/alertas/NO-EXISTE', { method: 'PATCH', token: ana, body: { estatus: 'revisada' } })).status, 404);
+});
+
+test('/alertas: orden por recientes y filtro desde', async () => {
+  assert.equal((await j('/alertas?orden=raro', { token: ana })).status, 400);
+  assert.equal((await j('/alertas?desde=ayer', { token: ana })).status, 400);
+  assert.equal((await j('/alertas?orden=recientes', { token: ana })).status, 200);
+  assert.equal((await j('/alertas?desde=' + encodeURIComponent(new Date(Date.now() + 6e4).toISOString()), { token: ana })).body.total, 0);
+  assert.equal((await j('/alertas?desde=2000-01-01T00:00:00Z', { token: ana })).body.total, 2);
+});
+
+test('/contribuyentes?q busca por razón social; prefijo de RFC solo sin enmascarar', async () => {
+  assert.equal((await j('/contribuyentes?q=' + encodeURIComponent('*** y'), { token: ana })).body.total, 1); // caracteres especiales escapados
+  assert.equal((await j('/contribuyentes?q=ABC24', { token: ana })).body.total, 1);
+  assert.equal((await j('/contribuyentes?q=ABC24', { token: aud })).body.total, 0);
+  assert.equal((await j('/contribuyentes?q=com&estado=Jalisco', { token: aud })).body.total, 2);
+});
+
+test('/modelo y /rendimiento', async () => {
+  assert.equal((await j('/modelo', { token: ana })).status, 404);
+  db.collection('modelo').docs.push({ _id: 'actual', modelo: 'GBT', test: { recall: 0.9 } });
+  const m = await j('/modelo', { token: aud });
+  assert.equal(m.status, 200); assert.equal(m.body.modelo, 'GBT'); assert.equal(m.body._id, undefined);
+  assert.equal((await j('/rendimiento', { token: ana })).status, 404); // la app de pruebas no tiene resultsDir
+  const path = require('path');
+  const app2 = createApp({ db, jwtSecret: SECRET, resultsDir: path.join(__dirname, '..', '..', 'data', 'resultados') }).listen(0);
+  const r = await fetch(`http://127.0.0.1:${app2.address().port}/rendimiento`, { headers: { authorization: `Bearer ${ana}` } }).then((x) => x.json());
+  app2.close();
+  assert.equal(r.spark_vs_mapreduce.verificacion.identicos, true);
+  assert.ok(r.pipeline.length > 0 && typeof r.pipeline[0].segundos === 'number');
+  assert.equal(r.corridas_mr_spark[0].resultados_identicos, 'True');
+});

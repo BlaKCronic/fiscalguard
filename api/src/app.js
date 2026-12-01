@@ -34,7 +34,7 @@ const page = (q) => {
 };
 const clean = (d) => { if (!d) return d; const { _id, password_hash, ...rest } = d; return rest; };
 
-function createApp({ db, jwtSecret, maskRoles = ['auditor'], staticDir = null, loginMax = 10 }) {
+function createApp({ db, jwtSecret, maskRoles = ['auditor'], staticDir = null, resultsDir = null, loginMax = 10 }) {
   if (!jwtSecret || jwtSecret.length < 32) throw new Error('JWT_SECRET debe tener al menos 32 caracteres');
   const app = express();
   app.set('trust proxy', 1);
@@ -45,6 +45,7 @@ function createApp({ db, jwtSecret, maskRoles = ['auditor'], staticDir = null, l
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'", 'https://cdn.jsdelivr.net'],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://cdn.jsdelivr.net'],
+        fontSrc: ["'self'", 'https://cdn.jsdelivr.net'],
         imgSrc: ["'self'", 'data:'],
         connectSrc: ["'self'"],
       },
@@ -106,11 +107,16 @@ function createApp({ db, jwtSecret, maskRoles = ['auditor'], staticDir = null, l
     if (rfc) { if (!RFC_RE.test(rfc)) return res.status(400).json({ error: 'rfc inválido' }); f.rfc = rfc; }
     const min = parseFloat(req.query.min_puntaje);
     if (!Number.isNaN(min)) f.puntaje = { $gte: min };
+    const desde = str(req.query.desde, 40); // solo alertas creadas después de esta fecha (para el aviso en vivo)
+    if (desde) { const d = new Date(desde); if (Number.isNaN(d.getTime())) return res.status(400).json({ error: 'desde inválido' }); f.fecha_creacion = { $gt: d }; }
+    const orden = str(req.query.orden, 20);
+    if (orden && !['puntaje', 'recientes'].includes(orden)) return res.status(400).json({ error: 'orden inválido' });
+    const sort = orden === 'recientes' ? { fecha_creacion: -1 } : { puntaje: -1, fecha_creacion: -1 };
     const { p, l, skip } = page(req.query);
     const col = db.collection('alertas');
     const [total, items] = await Promise.all([
       col.countDocuments(f),
-      col.find(f, { projection: { _id: 0 } }).sort({ puntaje: -1, fecha_creacion: -1 }).skip(skip).limit(l).toArray()]);
+      col.find(f, { projection: { _id: 0 } }).sort(sort).skip(skip).limit(l).toArray()]);
     send(req, res, { page: p, limit: l, total, items });
   }));
 
@@ -142,7 +148,14 @@ function createApp({ db, jwtSecret, maskRoles = ['auditor'], staticDir = null, l
       upd.$push = { comentarios: { usuario: req.user.sub, texto: t, fecha: now } };
     }
     if (Object.keys($set).length === 1 && !upd.$push) return res.status(400).json({ error: 'Nada que actualizar' });
-    const r = await db.collection('alertas').findOneAndUpdate({ id_alerta: str(req.params.id, 30) }, upd,
+    const id = str(req.params.id, 30);
+    // historial: registra solo lo que realmente cambió (de -> a)
+    const prev = await db.collection('alertas').findOne({ id_alerta: id }, { projection: { estatus: 1, analista_asignado: 1 } });
+    if (!prev) return res.status(404).json({ error: 'Alerta no encontrada' });
+    const cambios = {};
+    for (const k of ['estatus', 'analista_asignado']) if ($set[k] !== undefined && $set[k] !== prev[k]) cambios[k] = { de: prev[k] ?? null, a: $set[k] };
+    if (Object.keys(cambios).length) upd.$push = { ...upd.$push, historial: { usuario: req.user.sub, fecha: now, cambios } };
+    const r = await db.collection('alertas').findOneAndUpdate({ id_alerta: id }, upd,
       { returnDocument: 'after', projection: { _id: 0 } });
     const doc = r && r.value !== undefined ? r.value : r; // compatibilidad entre versiones del driver
     if (!doc) return res.status(404).json({ error: 'Alerta no encontrada' });
@@ -155,6 +168,13 @@ function createApp({ db, jwtSecret, maskRoles = ['auditor'], staticDir = null, l
     const nivel = str(req.query.nivel, 10), estado = str(req.query.estado, 40);
     if (nivel) { if (!NIVELES.includes(nivel)) return res.status(400).json({ error: 'nivel inválido' }); f.nivel_riesgo = nivel; }
     if (estado) f.estado = estado;
+    const q = str(req.query.q, 60); // búsqueda por razón social o inicio del RFC
+    if (q) {
+      const esc = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      f.$or = [{ razon_social: { $regex: esc, $options: 'i' } }];
+      // por prefijo de RFC solo si el rol ve RFC completos (si no, sondear prefijos revelaría el RFC enmascarado)
+      if (!maskRoles.includes(req.user.rol)) f.$or.push({ rfc: { $regex: '^' + esc.toUpperCase() } });
+    }
     const { p, l, skip } = page(req.query);
     const col = db.collection('contribuyentes');
     const [total, items] = await Promise.all([
@@ -253,6 +273,33 @@ function createApp({ db, jwtSecret, maskRoles = ['auditor'], staticDir = null, l
       contribuyentes_por_estado: Object.values(estados), top20,
     });
   }));
+
+  // ---- métricas del clasificador (las publica 06_export_mongo desde el job 03) ----
+  app.get('/modelo', auth(), wrap(async (req, res) => {
+    const m = await db.collection('modelo').findOne({ _id: 'actual' });
+    if (!m) return res.status(404).json({ error: 'Aún no hay métricas del modelo; corre los jobs 03 y 06' });
+    res.json(clean(m));
+  }));
+
+  // ---- benchmarks del proyecto (archivos en data/resultados) ----
+  const readRes = (name) => { try { return fs.readFileSync(path.join(resultsDir, name), 'utf8').replace(/^﻿/, ''); } catch (e) { return null; } };
+  const csv = (txt) => {
+    if (!txt) return [];
+    const rows = txt.trim().split(/\r?\n/).map((l) => (l.match(/("([^"]|"")*"|[^,]*)(,|$)/g) || []).slice(0, -1)
+      .map((c) => c.replace(/,$/, '').replace(/^"|"$/g, '').replace(/""/g, '"')));
+    const [hd, ...body] = rows;
+    return body.map((r) => Object.fromEntries(hd.map((k, i) => [k, r[i] !== '' && !Number.isNaN(+r[i]) ? +r[i] : r[i]])));
+  };
+  app.get('/rendimiento', auth(), (req, res) => {
+    if (!resultsDir) return res.status(404).json({ error: 'Sin carpeta de resultados' });
+    const json = (n) => { const t = readRes(n); try { return t && JSON.parse(t); } catch (e) { return null; } };
+    res.json({
+      spark_vs_mapreduce: json('comparativa_mr_spark.json'),
+      corridas_mr_spark: csv(readRes('comparativa_tiempos.csv')),
+      pipeline: csv(readRes('tiempos_pipeline.csv')),
+      api: json('bench_api.json'),
+    });
+  });
 
   // ---- tablero estático (si existe la carpeta dashboard) ----
   if (staticDir && fs.existsSync(staticDir)) app.use(express.static(staticDir));

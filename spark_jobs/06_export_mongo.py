@@ -6,6 +6,7 @@ Lee analytics/* y curated/* de HDFS y escribe en MongoDB (Atlas M0 o local):
   alertas          clasificador | red_circular | anomalia   (upsert: NO pisa estatus ni comentarios del analista)
   redes            redes de facturación circular (con sus ciclos, para dibujar el grafo)
   kpis_agregados   periodo x entidad x sector
+  modelo           métricas del clasificador (de analytics/metricas_modelo, escrito por el job 03)
 El detalle completo (CFDI, features de los 100k) se queda en HDFS.
 
 Nivel final de riesgo = nivel del clasificador, subido un escalón si el RFC está en una red circular
@@ -19,6 +20,7 @@ Uso: spark-submit ... 06_export_mongo.py [BASE] --uri "mongodb+srv://..." [--db 
 import argparse
 import datetime as dt
 import hashlib
+import json
 import os
 
 import pymongo
@@ -178,6 +180,14 @@ for r in kp.toLocalIterator():
 flush(db.kpis_agregados, ops)
 db.kpis_agregados.delete_many({"corrida_id": {"$ne": RUN}})
 print(f"kpis_agregados: {db.kpis_agregados.count_documents({}):,} documentos")
+
+# ---------------- métricas del modelo (para la sección "Modelo y rendimiento") ----------------
+try:
+    m = json.loads(spark.read.text(f"{BASE}/analytics/metricas_modelo").first()[0])
+    db.modelo.replace_one({"_id": "actual"}, {**m, "corrida_id": RUN}, upsert=True)
+    print(f"modelo: métricas de {m['modelo']} publicadas")
+except Exception as e:
+    print("(métricas del modelo no disponibles; vuelve a correr el job 03):", str(e)[:120])
 
 # ---------------- índices (idempotentes) ----------------
 db.contribuyentes.create_index("rfc", unique=True)

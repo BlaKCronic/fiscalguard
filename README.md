@@ -148,12 +148,22 @@ La API implementa:
 - enmascaramiento parcial de RFC para auditoría;
 - filtros y paginación;
 - consulta de contribuyentes, alertas y redes;
-- actualización de estatus y comentarios;
+- actualización de estatus y comentarios, con historial de cambios (quién cambió qué y cuándo);
+- búsqueda de contribuyentes por razón social (`/contribuyentes?q=`) y alertas más recientes (`/alertas?orden=recientes&desde=`);
+- métricas del clasificador (`/modelo`, publicadas por los jobs 03 y 06) y benchmarks de `data/resultados` (`/rendimiento`);
 - registro de accesos;
 - limitación de intentos de inicio de sesión;
 - expiración TTL de alertas descartadas.
 
-El dashboard consume la API y muestra KPIs, tendencias, riesgo por entidad y sector, distribución de puntajes, factores de riesgo, alertas y redes.
+El dashboard consume la API y muestra:
+
+- **Resumen**: KPIs, tendencias, mapa de la República por monto en riesgo (clic en un estado para ver sus contribuyentes), sectores, puntajes y factores de riesgo.
+- **Alertas**: bandeja con filtros, historial de actividad por caso y exportación a CSV.
+- **Contribuyente y red**: búsqueda por RFC o razón social, filtros por entidad y nivel, exportación a CSV, perfil imprimible (PDF) y grafo de la red circular.
+- **Modelo y rendimiento**: AUC-PR/ROC, matriz de confusión, Random Forest vs GBT, evaluación contra la verdad terreno, importancia de variables, Spark vs MapReduce, tiempos del pipeline y latencia de la API.
+- **Alertas en vivo**: cada 15 s consulta si llegaron alertas nuevas (por ejemplo, de streaming) y muestra un aviso.
+
+El mapa usa contornos de Natural Earth (dominio público), guardados en `dashboard/mx-estados.js`.
 
 ### 8. Airflow
 
@@ -197,6 +207,18 @@ cd api
 npm install
 cd ..
 ```
+
+## Modo demo (sin MongoDB ni Docker)
+
+Para ver el dashboard sin infraestructura, la API puede arrancar con una base en memoria y datos sintéticos:
+
+```powershell
+cd api
+npm install
+npm run demo
+```
+
+Abre <http://localhost:3000> e inicia sesión con `admin`, `analista` o `auditor` (contraseña `demo`). Los cambios se pierden al detener el servidor.
 
 ## Ejecución rápida
 

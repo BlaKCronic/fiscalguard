@@ -2,7 +2,7 @@
 FiscalGuard - Fase 3 / Job 3: clasificador de EFOS (Random Forest y GBT, Spark MLlib).
 
 analytics/features_contribuyente -> models/clasificador_efos + analytics/scores_clasificador
-                                    + analytics/importancia_variables
+                                    + analytics/importancia_variables + analytics/metricas_modelo (JSON)
 
 - Etiqueta: en_lista_69b (NO es feature). Split estratificado 70/15/15.
 - Desbalance: pesos de clase (weightCol). Validación cruzada (3 folds) optimizando AUC-PR.
@@ -14,6 +14,8 @@ analytics/features_contribuyente -> models/clasificador_efos + analytics/scores_
 Uso: spark-submit ... 03_train_classifier.py [BASE] [--no-cv]
 """
 import sys
+import json
+import datetime as dt
 import numpy as np
 from pyspark.sql import SparkSession, functions as F
 from pyspark.ml import Pipeline
@@ -65,7 +67,7 @@ grids = {
     "GBT": (gbt, ParamGridBuilder().addGrid(gbt.maxIter, [30, 60]).addGrid(gbt.maxDepth, [3, 5]).build()),
 }
 
-fitted = {}
+fitted, val_auc = {}, {}
 for name, (clf, grid) in grids.items():
     pipe = Pipeline(stages=[asm, clf])
     if USE_CV:
@@ -75,10 +77,11 @@ for name, (clf, grid) in grids.items():
     else:
         model = pipe.fit(train)
     fitted[name] = model
-    print(f"{name}: AUC-PR val = {ev_pr.evaluate(model.transform(val)):.4f}   "
-          f"AUC-ROC val = {ev_roc.evaluate(model.transform(val)):.4f}")
+    pv_ = model.transform(val)
+    val_auc[name] = {"auc_pr": ev_pr.evaluate(pv_), "auc_roc": ev_roc.evaluate(pv_)}
+    print(f"{name}: AUC-PR val = {val_auc[name]['auc_pr']:.4f}   AUC-ROC val = {val_auc[name]['auc_roc']:.4f}")
 
-best_name = max(fitted, key=lambda n: ev_pr.evaluate(fitted[n].transform(val)))
+best_name = max(fitted, key=lambda n: val_auc[n]["auc_pr"])
 best = fitted[best_name]
 print(f"\n>>> Modelo elegido (AUC-PR en validación): {best_name}")
 
@@ -106,7 +109,9 @@ print(f"Umbral (recall>={TARGET_RECALL:.0%} en validación): {thr}")
 print(f"VALIDACIÓN: recall={mv['recall']:.3f} precisión={mv['precision']:.3f}")
 print(f"TEST      : recall={mt['recall']:.3f} precisión={mt['precision']:.3f} F1={mt['f1']:.3f} "
       f"(TP={mt['tp']} FP={mt['fp']} FN={mt['fn']})")
-print(f"TEST      : AUC-ROC={ev_roc.evaluate(best.transform(test)):.4f}  AUC-PR={ev_pr.evaluate(best.transform(test)):.4f}")
+tt = best.transform(test)
+test_auc = {"auc_pr": ev_pr.evaluate(tt), "auc_roc": ev_roc.evaluate(tt)}
+print(f"TEST      : AUC-ROC={test_auc['auc_roc']:.4f}  AUC-PR={test_auc['auc_pr']:.4f}")
 
 # ---------- importancia de variables ----------
 imp = sorted(zip(FEATS, best.stages[-1].featureImportances.toArray().tolist()), key=lambda x: -x[1])
@@ -128,8 +133,22 @@ scores.write.mode("overwrite").parquet(f"{BASE}/analytics/scores_clasificador")
 sc = spark.read.parquet(f"{BASE}/analytics/scores_clasificador").cache()
 print("\nDistribución por nivel y estatus en 69-B:")
 sc.groupBy("nivel_riesgo", "en_lista_69b").count().orderBy("nivel_riesgo", "en_lista_69b").show()
-print("Candidatos NUEVOS (riesgo alto y NO están en la lista 69-B):",
-      sc.filter("nivel_riesgo = 'alto' and en_lista_69b = 0").count())
+n_nuevos = sc.filter("nivel_riesgo = 'alto' and en_lista_69b = 0").count()
+print("Candidatos NUEVOS (riesgo alto y NO están en la lista 69-B):", n_nuevos)
+
+# métricas para el tablero (06_export_mongo las publica en la colección 'modelo')
+tn = int(((pt.p.values < thr) & (pt.label.values == 0)).sum())
+M = {"fecha": dt.datetime.utcnow().isoformat(timespec="seconds"), "modelo": best_name, "umbral": thr,
+     "recall_objetivo": TARGET_RECALL, "validacion_cruzada": USE_CV,
+     "entrenamiento": {"positivos": npos, "negativos": nneg, "peso_positivos": round(peso, 1)},
+     "comparacion": [{"modelo": n, "auc_pr_val": round(v["auc_pr"], 4), "auc_roc_val": round(v["auc_roc"], 4)} for n, v in val_auc.items()],
+     "validacion": {k: round(mv[k], 4) for k in ("recall", "precision", "f1")},
+     "test": {**{k: round(mt[k], 4) for k in ("recall", "precision", "f1")}, "tp": mt["tp"], "fp": mt["fp"], "fn": mt["fn"], "tn": tn,
+              "auc_pr": round(test_auc["auc_pr"], 4), "auc_roc": round(test_auc["auc_roc"], 4)},
+     "importancia": [{"variable": n, "importancia": round(v, 4)} for n, v in imp],
+     "distribucion": [{"nivel": r["nivel_riesgo"], "en_69b": int(r["en_lista_69b"]), "n": r["count"]}
+                      for r in sc.groupBy("nivel_riesgo", "en_lista_69b").count().collect()],
+     "candidatos_nuevos": n_nuevos, "verdad_terreno": None}
 
 # ---------- evaluación contra verdad terreno (opcional) ----------
 try:
@@ -150,6 +169,15 @@ try:
     print(f"Recall EFOS NO listados (alto):           {n_sin_alto / max(n_sin, 1):.3f}")
     print(f"Recall EFOS NO listados (alto o medio):   {n_sin_alto_medio / max(n_sin, 1):.3f}")
     print(f"Precisión real de las alertas 'alto':     {n_alto_efos / max(n_alto, 1):.3f}")
+    M["verdad_terreno"] = {"efos": tot, "listados": tot - n_sin, "no_listados": n_sin,
+                           "recall_alto": round(n_alto_efos / max(tot, 1), 4),
+                           "recall_no_listados_alto": round(n_sin_alto / max(n_sin, 1), 4),
+                           "recall_no_listados_alto_medio": round(n_sin_alto_medio / max(n_sin, 1), 4),
+                           "precision_alto": round(n_alto_efos / max(n_alto, 1), 4)}
 except Exception as e:
     print("\n(verdad terreno no disponible, se omite esa evaluación):", str(e)[:120])
+
+spark.createDataFrame([(json.dumps(M, ensure_ascii=False),)], ["value"]).coalesce(1) \
+    .write.mode("overwrite").text(f"{BASE}/analytics/metricas_modelo")
+print(f"Métricas guardadas en {BASE}/analytics/metricas_modelo")
 spark.stop()

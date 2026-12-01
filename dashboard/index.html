@@ -1,27 +1,71 @@
 <!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FiscalGuard</title><link rel="stylesheet" href="app.css"></head><body>
-<main id="login"><form id="lf"><div class="logo"><span>FG</span></div><h1>FiscalGuard</h1><p>Prioriza qué contribuyentes revisar primero.</p>
-<label>Usuario<input id="u" autocomplete="username" required></label>
-<label>Contraseña<input id="p" type="password" autocomplete="current-password" required></label>
-<button>Entrar</button><p id="le" class="err" role="alert"></p></form></main>
+<title>FiscalGuard</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5.0.8/index.css">
+<link rel="stylesheet" href="app.css"></head><body>
+
+<!-- ============ LOGIN ============ -->
+<main id="login">
+  <section class="brand">
+    <div class="brand-top"><span class="logo"><svg viewBox="0 0 24 24"><path d="M12 2.5 4 5.5v6c0 5 3.4 8.9 8 10 4.6-1.1 8-5 8-10v-6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg></span><b>FiscalGuard</b></div>
+    <div class="brand-mid">
+      <p class="kicker">Big Data · Detección de EFOS</p>
+      <h1>Encuentra la facturación ilícita antes de que se esconda en los datos.</h1>
+      <p class="lead">Clasificación con Spark MLlib, detección de redes circulares y alertas en tiempo real sobre millones de CFDI.</p>
+      <ul class="feats">
+        <li><span><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span><div><b>Puntaje de riesgo</b><small>Random Forest y GBT por contribuyente</small></div></li>
+        <li><span><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7.5l7.6-.4M7.3 8.2l3.6 7.6M16.8 9.2l-3.6 6.6"/></svg></span><div><b>Redes circulares</b><small>Ciclos de facturación de 3 a 6 nodos</small></div></li>
+        <li><span><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span><div><b>Streaming</b><small>Kafka + Structured Streaming</small></div></li>
+      </ul>
+    </div>
+    <p class="brand-foot">TecNM Celaya · Proyecto académico con datos sintéticos</p>
+  </section>
+  <section class="form-side">
+    <form id="lf">
+      <span class="logo sm"><svg viewBox="0 0 24 24"><path d="M12 2.5 4 5.5v6c0 5 3.4 8.9 8 10 4.6-1.1 8-5 8-10v-6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg></span>
+      <h2>Bienvenido de nuevo</h2>
+      <p class="mut">Inicia sesión para revisar alertas y contribuyentes.</p>
+      <label>Usuario<span class="field"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><input id="u" autocomplete="username" placeholder="analista" required></span></label>
+      <label>Contraseña<span class="field"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><input id="p" type="password" autocomplete="current-password" placeholder="••••••••" required>
+        <button type="button" id="eye" class="eye" aria-label="Mostrar contraseña"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
+      <button class="primary" id="lb"><span>Entrar</span><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+      <p id="le" class="err" role="alert"></p>
+      <div class="roles"><span>Roles</span><i>admin</i><i>analista</i><i>auditor</i></div>
+    </form>
+  </section>
+</main>
+
+<!-- ============ APP ============ -->
 <div id="app" hidden>
-<aside class="side"><div class="logo" title="FiscalGuard"><span>FG</span></div>
-<nav aria-label="Secciones">
-<button data-v="resumen" class="on" title="Resumen" aria-label="Resumen"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Resumen</span></button>
-<button data-v="alertas" title="Alertas" aria-label="Alertas"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg><span>Alertas</span></button>
-<button data-v="contrib" title="Contribuyente y red" aria-label="Contribuyente y red"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7.5l7.6-.4M7.3 8.2l3.6 7.6M16.8 9.2l-3.6 6.6"/></svg><span>Red</span></button>
-</nav>
-<button id="out" title="Salir" aria-label="Salir"><svg viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg></button>
+<aside class="side">
+  <div class="side-brand"><span class="logo"><svg viewBox="0 0 24 24"><path d="M12 2.5 4 5.5v6c0 5 3.4 8.9 8 10 4.6-1.1 8-5 8-10v-6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg></span><b>FiscalGuard</b></div>
+  <p class="side-label">Análisis</p>
+  <nav aria-label="Secciones">
+    <button data-v="resumen" class="on" title="Resumen"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span>Resumen</span></button>
+    <button data-v="alertas" title="Alertas"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg><span>Alertas</span><em id="nb"></em></button>
+    <button data-v="contrib" title="Contribuyente y red"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7.5l7.6-.4M7.3 8.2l3.6 7.6M16.8 9.2l-3.6 6.6"/></svg><span>Contribuyente y red</span></button>
+  </nav>
+  <p class="side-label">Plataforma</p>
+  <nav aria-label="Plataforma">
+    <button data-v="rend" title="Modelo y rendimiento"><svg viewBox="0 0 24 24"><path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 15l4-5"/><path d="M4 19h16"/></svg><span>Modelo y rendimiento</span></button>
+  </nav>
+  <div class="side-card"><svg viewBox="0 0 24 24"><path d="M12 2.5 4 5.5v6c0 5 3.4 8.9 8 10 4.6-1.1 8-5 8-10v-6z"/></svg><p>Los puntajes son orientativos y no sustituyen una investigación humana.</p></div>
+  <div class="me"><span class="av" aria-hidden="true"></span><div><b id="who"></b><small id="rol"></small></div>
+    <button id="out" title="Cerrar sesión" aria-label="Cerrar sesión"><svg viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg></button></div>
 </aside>
 <div class="main">
-<header><div><p class="eyebrow">FiscalGuard</p><b id="vt">Resumen</b></div><span class="sp"></span><span id="who"></span><span class="av" aria-hidden="true"></span></header>
-<p id="msg" role="status"></p>
-<section id="resumen"></section>
-<section id="alertas" hidden></section>
-<section id="contrib" hidden></section>
+  <header><div><b id="vt">Resumen</b><p id="vs" class="mut">Panorama de riesgo fiscal</p></div><span class="sp"></span>
+    <span class="chip live" id="live" title="Revisa si llegan alertas nuevas cada 15 segundos"><i></i>En vivo</span><span class="chip" id="today"></span></header>
+  <p id="msg" role="status"></p>
+  <section id="resumen"></section>
+  <section id="alertas" hidden></section>
+  <section id="contrib" hidden></section>
+  <section id="rend" hidden></section>
 </div>
+<div id="scrim" hidden></div>
+<div id="toasts" aria-live="polite"></div>
 <aside id="panel" hidden></aside></div>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/vis-network@9.1.9/standalone/umd/vis-network.min.js"></script>
+<script src="mx-estados.js"></script>
 <script src="app.js"></script></body></html>

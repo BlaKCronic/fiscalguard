@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node src/server.js",
+    "demo": "node scripts/demo.js",
     "seed": "node scripts/seed_users.js",
     "test": "node --test test/api.test.js",
     "bench": "node scripts/bench.js"

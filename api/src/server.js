@@ -17,7 +17,7 @@ const { createApp } = require('./app');
   await db.collection('bitacora').createIndex({ fecha: 1 }, { expireAfterSeconds: 180 * 86400 }).catch(() => {});
   const app = createApp({ db, jwtSecret: process.env.JWT_SECRET,
     maskRoles: (process.env.MASK_RFC_ROLES || 'auditor').split(',').map((s) => s.trim()).filter(Boolean),
-    staticDir: path.join(__dirname, '..', '..', 'dashboard') });
+    staticDir: path.join(__dirname, '..', '..', 'dashboard'), resultsDir: path.join(__dirname, '..', '..', 'data', 'resultados') });
   const port = parseInt(process.env.PORT, 10) || 3000;
   app.listen(port, () => console.log(`FiscalGuard API en http://localhost:${port}  (db: ${db.databaseName})`));
 })().catch((e) => { console.error('No se pudo iniciar:', e.message); process.exit(1); });

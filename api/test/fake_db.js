@@ -2,8 +2,11 @@
 // Base de datos en memoria con SOLO lo que usa la API. Sirve para probar autenticación, RBAC,
 // validación y enmascaramiento; NO sustituye una prueba contra MongoDB real.
 const match = (doc, f) => Object.entries(f || {}).every(([k, c]) => {
+  if (k === '$or') return c.some((sub) => match(doc, sub));
   const v = doc[k];
   if (c && typeof c === 'object' && !(c instanceof Date)) {
+    if ('$regex' in c && !(typeof v === 'string' && new RegExp(c.$regex, c.$options || '').test(v))) return false;
+    if ('$gt' in c && !(v > c.$gt)) return false;
     if ('$gte' in c && !(v >= c.$gte)) return false;
     if ('$lte' in c && !(v <= c.$lte)) return false;
     if ('$in' in c && !(Array.isArray(v) ? v.some((x) => c.$in.includes(x)) : c.$in.includes(v))) return false;
